@@ -97,6 +97,8 @@ export type LocalMemoListResponse = {
   memos: MemoSummary[];
   totalCount?: number;
   nextCursor: string | null;
+  /** 手元の結果に切り替えた際は、以前のページごと置き換える。 */
+  replacesPreviousPages?: true;
 };
 
 const BOOTSTRAP_PAGE_SIZE = 200;

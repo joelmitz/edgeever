@@ -104,7 +104,10 @@ export type EdgeEverRepository = {
    * local edits of the note are synchronized first so the copy includes them.
    */
   duplicateMemo(memoId: string, input?: { notebookId?: string; title?: string }): Promise<{ memo: MemoDetail }>;
-  listMemos(params: LocalMemoListParams): Promise<LocalMemoListResponse>;
+  listMemos(
+    params: LocalMemoListParams,
+    options?: { searchServer?: boolean; signal?: AbortSignal },
+  ): Promise<LocalMemoListResponse>;
   /** Optional local-store fast path returning non-deleted memos that contain task items. */
   listTodoMemos?(): Promise<{ memos: MemoDetail[] }>;
   getMemo(memoId: string, includeDeleted?: boolean): Promise<{ memo: MemoDetail }>;
@@ -241,9 +244,31 @@ const applyRemoteNotebookList = async (
   });
 };
 
+// サーバーのカーソルと取得済み件数を保持し、切り替え時も手元の一覧を先頭から再構成する。
+const remoteSearchCursorPrefix = "remote:";
+const remoteSearchContinuation = (cursor: string | null | undefined) => {
+  if (!cursor?.startsWith(remoteSearchCursorPrefix)) return null;
+  const boundary = cursor.indexOf(":", remoteSearchCursorPrefix.length);
+  return {
+    count: Number(cursor.slice(remoteSearchCursorPrefix.length, boundary)),
+    cursor: cursor.slice(boundary + 1),
+  };
+};
+
 export const createWebRepository = (scope: string): EdgeEverRepository => {
   const isOffline = isBrowserOffline;
   const allNotesOrder: LocalMemoOrder = { key: "", ids: [] };
+  const hasMemoMirror = async () => await isLocalMirrorInitialized(scope) || await hasLocalMirrorData(scope);
+  const hasPendingListChanges = async () => {
+    const items = await localDb.syncQueue
+      .filter(({ scope: itemScope, kind }) => itemScope === scope
+        ? !kind.startsWith("template.") && kind !== "resource.create"
+        : !itemScope && kind === "memo.update")
+      .toArray();
+    if (items.some(item => item.scope === scope)) return true;
+    return items.length > 0
+      && (await localDb.memos.bulkGet(items.map(({ memoId }) => [scope, memoId]))).some(Boolean);
+  };
 
   return ({
   async listNotebooks(startupTarget) {
@@ -560,12 +585,26 @@ export const createWebRepository = (scope: string): EdgeEverRepository => {
     return result;
   },
 
-  async listMemos(params) {
-    if (await isLocalMirrorInitialized(scope) || await hasLocalMirrorData(scope)) {
-      return listLocalMemos(scope, params, allNotesOrder);
-    }
+  async listMemos(params, options) {
+    const searchServer = options?.searchServer && Boolean(params.q?.trim());
+    const signal = options?.signal;
+    const continuation = searchServer ? remoteSearchContinuation(params.cursor) : null;
+    const listLocally = async () => {
+      if (!continuation) return listLocalMemos(scope, params, allNotesOrder);
+      const local = await listLocalMemos(scope, {
+        ...params,
+        offset: 0,
+        limit: continuation.count + (params.limit ?? 50),
+        includeTotal: true,
+      }, allNotesOrder);
+      return { ...local, replacesPreviousPages: true as const };
+    };
 
-    const remote = await api.listMemos({
+    if (!searchServer && await hasMemoMirror()) return listLocally();
+    const localContinuation = Boolean(params.cursor && !continuation);
+    if (searchServer && (localContinuation || isOffline() || await hasPendingListChanges())) return listLocally();
+
+    const request = () => api.listMemos({
       scope: params.scope,
       hideRowPages: params.hideRowPages,
       notebookId: params.notebookId,
@@ -577,10 +616,27 @@ export const createWebRepository = (scope: string): EdgeEverRepository => {
       trash: params.trash,
       filter: params.filter,
       sort: params.sort,
-      cursor: params.cursor ?? (params.offset ? String(params.offset) : null),
+      cursor: continuation?.cursor ?? params.cursor ?? (params.offset ? String(params.offset) : null),
       limit: params.limit,
-    });
-    return remote;
+    }, signal ? { signal } : undefined);
+    if (!searchServer) return request();
+
+    let remote: LocalMemoListResponse;
+    try {
+      remote = await request();
+    } catch (error) {
+      signal?.throwIfAborted();
+      if (await hasMemoMirror()) return listLocally();
+      throw error;
+    }
+    signal?.throwIfAborted();
+    if (await hasPendingListChanges()) return listLocally();
+    return {
+      ...remote,
+      nextCursor: remote.nextCursor
+        ? `${remoteSearchCursorPrefix}${(continuation?.count ?? 0) + remote.memos.length}:${remote.nextCursor}`
+        : null,
+    };
   },
 
   async getMemo(memoId, includeDeleted = false) {

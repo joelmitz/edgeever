@@ -50,6 +50,7 @@ export type MemoListHeaderProps = {
   visibleSelectionToggleLabel: string;
   search: string;
   searchActive: boolean;
+  searchPending: boolean;
   searchFocused: boolean;
   mobileSearchActive: boolean;
   searchInputRef: RefObject<HTMLInputElement | null>;
@@ -76,6 +77,8 @@ export type MemoListHeaderProps = {
   onSelectSharedNotebook?: (notebookId: string | null) => void;
   onSetSearchFocused: (focused: boolean) => void;
   onSearchChange: (value: string) => void;
+  onSearchCompositionStart?: () => void;
+  onSearchCompositionEnd?: (value: string) => void;
   onClearSearch: () => void;
   onCancelMobileSearch: () => void;
   onResetListConstraints: () => void;
@@ -112,6 +115,7 @@ export function MemoListHeader({
   visibleSelectionToggleLabel,
   search,
   searchActive,
+  searchPending,
   searchFocused,
   mobileSearchActive,
   searchInputRef,
@@ -138,6 +142,8 @@ export function MemoListHeader({
   onSelectSharedNotebook,
   onSetSearchFocused,
   onSearchChange,
+  onSearchCompositionStart,
+  onSearchCompositionEnd,
   onClearSearch,
   onCancelMobileSearch,
   onResetListConstraints,
@@ -211,6 +217,8 @@ export function MemoListHeader({
               enterKeyHint="search"
               spellCheck={false}
               onChange={(event) => onSearchChange(event.target.value)}
+              onCompositionStart={onSearchCompositionStart}
+              onCompositionEnd={(event) => onSearchCompositionEnd?.(event.currentTarget.value)}
               onFocus={() => onSetSearchFocused(true)}
               onBlur={() => onSetSearchFocused(false)}
               onKeyDown={(event) => {
@@ -369,6 +377,8 @@ export function MemoListHeader({
             enterKeyHint="search"
             spellCheck={false}
             onChange={(event) => onSearchChange(event.target.value)}
+            onCompositionStart={onSearchCompositionStart}
+            onCompositionEnd={(event) => onSearchCompositionEnd?.(event.currentTarget.value)}
             onFocus={() => onSetSearchFocused(true)}
             onBlur={() => onSetSearchFocused(false)}
             onKeyDown={(event) => {
@@ -625,7 +635,7 @@ export function MemoListHeader({
           )}
           <span className="min-w-0 flex-1 truncate font-medium">
             {searchActive
-              ? t("memoList.searchResults", { count: totalMemoCount })
+              ? (searchPending ? t("memoList.fetchingLatest") : t("memoList.searchResults", { count: totalMemoCount }))
               : t("memoList.constrainedCount", {
                   label: selectedTag
                     ? `#${selectedTag}`

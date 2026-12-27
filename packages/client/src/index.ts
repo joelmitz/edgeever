@@ -412,7 +412,7 @@ export const createEdgeEverClient = (options: EdgeEverClientOptions = {}) => {
       filter?: MemoFilterMode;
       cursor?: string | null;
       limit?: number;
-    }) => {
+    }, options?: { signal?: AbortSignal }) => {
       const search = new URLSearchParams();
 
       if (params.scope) search.set("scope", params.scope);
@@ -455,7 +455,7 @@ export const createEdgeEverClient = (options: EdgeEverClientOptions = {}) => {
 
       if (params.hideRowPages !== undefined) search.set("hideRowPages", params.hideRowPages ? "1" : "0");
       if (params.includeTotal === false) search.set("includeTotal", "0");
-      return request<ListMemosResponse>(`/api/v1/memos?${search.toString()}`);
+      return request<ListMemosResponse>(`/api/v1/memos?${search.toString()}`, options);
     },
 
     getImportCapabilities: () => request<{ protocolVersion: number; maxBatchSize: number; formats: string[]; importContext: string; accountId: string | null }>("/api/v1/imports/capabilities"),

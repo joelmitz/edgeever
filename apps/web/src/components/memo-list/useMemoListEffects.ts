@@ -162,12 +162,14 @@ export function useMemoListEffects({
         scrollContainer.scrollHeight -
         scrollContainer.scrollTop -
         scrollContainer.clientHeight;
-      if (remaining < 480) onLoadMoreMemos();
+      if (search.trim() ? remaining <= 1 && scrollContainer.scrollTop > 0 : remaining < 480) {
+        onLoadMoreMemos();
+      }
     };
-    handleScroll();
+    if (!search.trim()) handleScroll();
     scrollContainer.addEventListener("scroll", handleScroll, { passive: true });
     return () => scrollContainer.removeEventListener("scroll", handleScroll);
-  }, [hasMoreMemos, isLoadingMoreMemos, listScrollRef, onLoadMoreMemos]);
+  }, [hasMoreMemos, isLoadingMoreMemos, listScrollRef, onLoadMoreMemos, search]);
 
   useEffect(() => {
     const scrollContainer = listScrollRef.current;

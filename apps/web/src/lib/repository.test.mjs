@@ -1406,6 +1406,117 @@ describe("web repository note reads and writes", () => {
     }
   });
 
+  test("routes online list search through the server with the same filters and opaque continuation", async () => {
+    const restoreNetwork = installNetwork({ online: true });
+    const local = await createLocalMemo(SCOPE, { notebookId: "nb-1", contentMarkdown: "plan" });
+    const listMemos = mock(async ({ cursor }) => cursor
+      ? { memos: [remoteMemoFixture("next")], nextCursor: null }
+      : { memos: [remoteMemoFixture("first")], totalCount: 2, nextCursor: "opaque:server/token" });
+    const restoreApi = stubApi({ listMemos });
+    const params = {
+      q: "plan", notebookId: "nb-1", notebookIds: ["nb-1", "child"], tag: "work",
+      trash: true, filter: "pinned", sort: "title-asc", limit: 1, includeTotal: true,
+    };
+    const options = { searchServer: true, signal: new AbortController().signal };
+    try {
+      const repository = createWebRepository(SCOPE);
+      const first = await repository.listMemos(params, options);
+      const next = await repository.listMemos({ ...params, cursor: first.nextCursor, includeTotal: false }, options);
+      expect(first.memos.map(memo => memo.id)).toEqual(["first"]);
+      expect(next.memos.map(memo => memo.id)).toEqual(["next"]);
+      expect(listMemos.mock.calls[0][0]).toMatchObject({
+        q: "plan", notebookId: "nb-1", includeDescendants: true, tag: "work",
+        trash: true, filter: "pinned", sort: "title-asc", limit: 1, includeTotal: true,
+      });
+      expect(listMemos.mock.calls[1][0]).toMatchObject({ cursor: "opaque:server/token", includeTotal: false });
+      expect(listMemos.mock.calls[0][1]?.signal).toBe(options.signal);
+      expect((await repository.listMemos({}, options)).memos.map(memo => memo.id)).toEqual([local.id]);
+      expect(listMemos).toHaveBeenCalledTimes(2);
+    } finally {
+      restoreApi();
+      restoreNetwork();
+    }
+  });
+
+  test("keeps pending creates, edits and deletes visible via the scoped mirror", async () => {
+    const restoreNetwork = installNetwork({ online: true });
+    const listMemos = mock(async () => ({ memos: [], nextCursor: null }));
+    const restoreApi = stubApi({ listMemos });
+    try {
+      const repository = createWebRepository(SCOPE);
+      for (const [kind, id] of [["memo.create", "local_pending"], ["memo.update", "edited"], ["memo.delete", "deleted"]]) {
+        const item = remoteMemoFixture(id, { title: "plan", isDeleted: kind === "memo.delete" });
+        await putLocalMemo(SCOPE, item);
+        await localDb.syncQueue.put({ id, scope: SCOPE, kind, memoId: id, status: "conflict" });
+      }
+      const other = remoteMemoFixture("other", { title: "plan" });
+      await putLocalMemo("other-scope", other);
+      await localDb.syncQueue.put({ id: "other", scope: "other-scope", kind: "memo.update", memoId: other.id, status: "pending" });
+      const active = await repository.listMemos({ q: "plan" }, { searchServer: true });
+      const trash = await repository.listMemos({ q: "plan", trash: true }, { searchServer: true });
+      expect(active.memos.map(memo => memo.id).sort()).toEqual(["edited", "local_pending"]);
+      expect(trash.memos.map(memo => memo.id)).toEqual(["deleted"]);
+      expect(listMemos).toHaveBeenCalledTimes(0);
+      await localDb.syncQueue.bulkDelete(["local_pending", "edited", "deleted"]);
+      const empty = await repository.listMemos({ q: "plan" }, { searchServer: true });
+      expect(empty.memos).toEqual([]);
+      expect(listMemos).toHaveBeenCalledTimes(1);
+    } finally {
+      restoreApi();
+      restoreNetwork();
+    }
+  });
+
+  test("replaces the loaded server prefix on a failed continuation and keeps later pages local", async () => {
+    const restoreNetwork = installNetwork({ online: true });
+    const listMemos = mock(async ({ cursor }) => {
+      if (cursor) throw new Error("server unavailable");
+      return { memos: [remoteMemoFixture("remote-only")], nextCursor: "next" };
+    });
+    const restoreApi = stubApi({ listMemos });
+    try {
+      const repository = createWebRepository(SCOPE);
+      for (const id of ["a", "b", "c"]) await putLocalMemo(SCOPE, remoteMemoFixture(id, { title: "plan" }));
+      const params = { q: "plan", limit: 1, sort: "created-asc" };
+      const options = { searchServer: true };
+      const first = await repository.listMemos(params, options);
+      const replacement = await repository.listMemos({ ...params, cursor: first.nextCursor, includeTotal: false }, options);
+      expect(replacement).toMatchObject({ replacesPreviousPages: true, totalCount: 3, nextCursor: "2" });
+      expect(replacement.memos.map(memo => memo.id)).toEqual(["a", "b"]);
+      const rest = await repository.listMemos({ ...params, cursor: replacement.nextCursor, offset: 2 }, options);
+      expect(rest.memos.map(memo => memo.id)).toEqual(["c"]);
+      expect(listMemos).toHaveBeenCalledTimes(2);
+    } finally {
+      restoreApi();
+      restoreNetwork();
+    }
+  });
+
+  test("uses the mirror directly offline and on API error, but does not turn aborts into local searches", async () => {
+    const restoreOffline = installNetwork({ online: false });
+    const listMemos = mock(async (_params, options) => {
+      options?.signal.throwIfAborted();
+      throw new Error("server unavailable");
+    });
+    const restoreApi = stubApi({ listMemos });
+    let restoreOnline;
+    try {
+      const repository = createWebRepository(SCOPE);
+      await putLocalMemo(SCOPE, remoteMemoFixture("local", { title: "plan" }));
+      expect((await repository.listMemos({ q: "plan" }, { searchServer: true })).memos.map(memo => memo.id)).toEqual(["local"]);
+      expect(listMemos).toHaveBeenCalledTimes(0);
+      restoreOffline();
+      restoreOnline = installNetwork({ online: true });
+      expect((await repository.listMemos({ q: "plan" }, { searchServer: true })).memos.map(memo => memo.id)).toEqual(["local"]);
+      const signal = AbortSignal.abort();
+      await expect(repository.listMemos({ q: "plan" }, { searchServer: true, signal })).rejects.toHaveProperty("name", "AbortError");
+    } finally {
+      restoreApi();
+      restoreOnline?.();
+      restoreOffline();
+    }
+  });
+
   test("reads a remapped temporary note id through its server id", async () => {
     const restoreNetwork = installNetwork({ online: true });
     await localDb.idMappings.put({ scope: SCOPE, temporaryId: "local_temp", remoteId: "memo-server", createdAt: "2026-01-01" });

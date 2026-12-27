@@ -92,14 +92,14 @@ export const createSharingEndpoints = (transport: ReturnType<typeof createReques
       request<SharedWithMeSummary>("/api/v1/shared-with-me/summary"),
     listSharedWithMeNotebooks: () =>
       request<{ notebooks: SharedWithMeNotebook[] }>("/api/v1/shared-with-me/notebooks"),
-    listSharedWithMeMemos: (input: { notebookId?: string | null; q?: string; limit?: number; cursor?: string | null } = {}) => {
+    listSharedWithMeMemos: (input: { notebookId?: string | null; q?: string; limit?: number; cursor?: string | null } = {}, options?: { signal?: AbortSignal }) => {
       const params = new URLSearchParams();
       if (input.notebookId) params.set("notebookId", input.notebookId);
       if (input.q) params.set("q", input.q);
       if (input.limit !== undefined) params.set("limit", String(input.limit));
       if (input.cursor) params.set("cursor", input.cursor);
       const query = params.toString();
-      return request<{ memos: SharedWithMeMemoSummary[]; nextCursor: string | null }>(`/api/v1/shared-with-me/memos${query ? `?${query}` : ""}`);
+      return request<{ memos: SharedWithMeMemoSummary[]; nextCursor: string | null }>(`/api/v1/shared-with-me/memos${query ? `?${query}` : ""}`, options);
     },
     getSharedWithMeMemo: (memoId: string) =>
       request<{ memo: SharedWithMeMemoDetail }>(`/api/v1/shared-with-me/memos/${encodeURIComponent(memoId)}`),

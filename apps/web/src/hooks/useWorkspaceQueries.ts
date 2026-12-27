@@ -271,6 +271,7 @@ export function useWorkspaceQueries({
     });
   }, [hiddenNotebookKey, notebooksQuery.isSuccess, queryClient]);
 
+  const searchServer = !window.edgeeverDesktop?.isAvailable && Boolean(search.trim());
   const memosQuery = useInfiniteQuery({
     // Repository reads can resolve from IndexedDB without a network request;
     // shared-with-me stays strictly online and never touches the local sync mirror.
@@ -289,13 +290,15 @@ export function useWorkspaceQueries({
       hideRowPages,
     ],
     enabled: !startupNotebookTarget && (memoView !== "shared" || (sharedWithMeAvailable && isOnline)),
-    queryFn: async ({ pageParam }) => {
+    queryFn: async (context) => {
+      const { pageParam } = context;
+      const signal = searchServer ? context.signal : undefined;
       if (memoView === "shared") {
         const result = await api.listSharedWithMeMemos({
           notebookId: selectedSharedNotebookId,
           q: search,
           cursor: pageParam,
-        });
+        }, signal ? { signal } : undefined);
         return {
           memos: result.memos,
           totalCount: result.memos.length,
@@ -314,17 +317,23 @@ export function useWorkspaceQueries({
         trash: memoView === "trash",
         filter: memoFilterMode,
         sort: memoSortMode,
+        limit: searchServer ? 50 : undefined,
         offset: pageParam ? Number(pageParam) : 0,
-      });
+      }, { searchServer, signal });
     },
     initialPageParam: null as string | null,
     getNextPageParam: (lastPage) => lastPage.nextCursor ?? undefined,
   });
 
+  const pages = memosQuery.data?.pages;
+  const visiblePages = useMemo(() => {
+    const start = pages?.findIndex(page => "replacesPreviousPages" in page && page.replacesPreviousPages) ?? -1;
+    return pages?.slice(Math.max(0, start));
+  }, [pages]);
   const memos = useMemo(() => {
     const memoMap = new Map<string, MemoSummary>();
 
-    for (const page of memosQuery.data?.pages ?? []) {
+    for (const page of visiblePages ?? []) {
       for (const memo of page.memos) {
         const shouldUseReturnPreview =
           mobileEditorReturnPreview?.memoId === memo.id && memo.revision <= mobileEditorReturnPreview.baseRevision;
@@ -348,9 +357,9 @@ export function useWorkspaceQueries({
     return memoView === "notebook" && window.edgeeverDesktop?.isAvailable && (memoSortMode === "title-asc" || memoSortMode === "title-desc")
       ? sortTitleMemoSummaries(loadedMemos, memoSortMode, true)
       : loadedMemos;
-  }, [memosQuery.data?.pages, mobileEditorReturnPreview, memoSortMode, memoView]);
+  }, [visiblePages, mobileEditorReturnPreview, memoSortMode, memoView]);
 
-  const totalMemoCount = memosQuery.data?.pages[0]?.totalCount ?? memos.length;
+  const totalMemoCount = visiblePages?.[0]?.totalCount ?? memos.length;
   const handleLoadMoreMemos = useCallback(() => {
     if (!memosQuery.hasNextPage || memosQuery.isFetchingNextPage) {
       return;
