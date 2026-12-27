@@ -380,6 +380,15 @@ export const putLocalMemo = async (scope: string, memo: MemoDetail) => {
   await localDb.memos.put({ ...memo, scope });
 };
 
+export const putSyncedMemoUpdate = (scope: string, memo: MemoDetail) =>
+  localDb.transaction("rw", localDb.memos, async () => {
+    // 別タブで先に確定した削除を、遅れて届いた編集応答で取り消さない。
+    const current = await localDb.memos.get([scope, memo.id]);
+    if (!current || current.isDeleted) return false;
+    await putLocalMemo(scope, memo);
+    return true;
+  });
+
 export const isLocalMemoId = (memoId: string) =>
   memoId.startsWith("local_") || memoId.startsWith("memo_local_");
 

@@ -5,7 +5,7 @@ import { isBrowserOffline } from "@/lib/network-status";
 import { localDb } from "@/lib/local-db";
 import { emptySyncQueueSummary, type SyncQueueSummary } from "@/lib/sync-queue";
 import { MEMO_ID_REMAPPED_EVENT, NOTEBOOK_ID_REMAPPED_EVENT, notifyMemoIdRemapped, notifyMemoSyncAcknowledged, notifyNotebookIdRemapped } from "@/lib/sync-events";
-import { getLocalMemo, observeLocalMemoIdMappings, putLocalMemo, syncLocalMirror } from "@/lib/local-mirror";
+import { getLocalMemo, observeLocalMemoIdMappings, putLocalMemo, putSyncedMemoUpdate, syncLocalMirror } from "@/lib/local-mirror";
 import { remapMemoIdsInLists } from "@/lib/memo-list-cache";
 import { remapMemoReadingStyle } from "@/lib/memo-reading-style";
 import { remapDesktopMarkdownAssociationMemoId } from "@/lib/desktop-markdown-associations";
@@ -163,6 +163,10 @@ export const useWorkspaceQueuedSync = ({
             applyMemoIdMappings(new Map([[item.memoId, memo.id]]));
             if (remappedMemo) {
               queryClient.setQueryData(["memo", memo.id, remappedMemo.isDeleted ? "trash" : "notebook"], { memo: remappedMemo });
+            }
+          } else if (item.kind === "memo.update") {
+            if (await putSyncedMemoUpdate(localDataScope, memo)) {
+              queryClient.setQueryData(["memo", memo.id, "notebook"], { memo });
             }
           } else {
             await putLocalMemo(localDataScope, memo);
