@@ -1485,6 +1485,10 @@ describe("web repository note reads and writes", () => {
       expect(replacement.memos.map(memo => memo.id)).toEqual(["a", "b"]);
       const rest = await repository.listMemos({ ...params, cursor: replacement.nextCursor, offset: 2 }, options);
       expect(rest.memos.map(memo => memo.id)).toEqual(["c"]);
+      for (const cursor of ["remote:broken", "remote:NaN:next", "remote:1:"]) {
+        const recovered = await repository.listMemos({ ...params, cursor, offset: 0 }, options);
+        expect(recovered.memos.map(memo => memo.id)).toEqual(["a"]);
+      }
       expect(listMemos).toHaveBeenCalledTimes(2);
     } finally {
       restoreApi();

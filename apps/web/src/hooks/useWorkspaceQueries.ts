@@ -318,7 +318,7 @@ export function useWorkspaceQueries({
         filter: memoFilterMode,
         sort: memoSortMode,
         limit: searchServer ? 50 : undefined,
-        offset: pageParam ? Number(pageParam) : 0,
+        offset: pageParam ? (Number(pageParam) || 0) : 0,
       }, { searchServer, signal });
     },
     initialPageParam: null as string | null,
@@ -327,8 +327,8 @@ export function useWorkspaceQueries({
 
   const pages = memosQuery.data?.pages;
   const visiblePages = useMemo(() => {
-    const start = pages?.findIndex(page => "replacesPreviousPages" in page && page.replacesPreviousPages) ?? -1;
-    return pages?.slice(Math.max(0, start));
+    const start = pages?.reduce((latest, page, index) => page.replacesPreviousPages ? index : latest, 0);
+    return pages?.slice(start);
   }, [pages]);
   const memos = useMemo(() => {
     const memoMap = new Map<string, MemoSummary>();

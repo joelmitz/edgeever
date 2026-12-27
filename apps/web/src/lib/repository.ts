@@ -249,10 +249,10 @@ const remoteSearchCursorPrefix = "remote:";
 const remoteSearchContinuation = (cursor: string | null | undefined) => {
   if (!cursor?.startsWith(remoteSearchCursorPrefix)) return null;
   const boundary = cursor.indexOf(":", remoteSearchCursorPrefix.length);
-  return {
-    count: Number(cursor.slice(remoteSearchCursorPrefix.length, boundary)),
-    cursor: cursor.slice(boundary + 1),
-  };
+  if (boundary < 0 || boundary === cursor.length - 1) return null;
+  const count = Number(cursor.slice(remoteSearchCursorPrefix.length, boundary));
+  if (!Number.isSafeInteger(count) || count < 1) return null;
+  return { count, cursor: cursor.slice(boundary + 1) };
 };
 
 export const createWebRepository = (scope: string): EdgeEverRepository => {
