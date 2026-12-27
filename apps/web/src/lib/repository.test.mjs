@@ -1467,6 +1467,29 @@ describe("web repository note reads and writes", () => {
     }
   });
 
+  test("searches online alongside a recoverable deleted-note edit, but still uses local results for active pending edits", async () => {
+    const restoreNetwork = installNetwork({ online: true });
+    const listMemos = mock(async () => ({ memos: [remoteMemoFixture("server")], nextCursor: null }));
+    const restoreApi = stubApi({ listMemos });
+    const options = { searchServer: true };
+    try {
+      const repository = createWebRepository(SCOPE);
+      await putLocalMemo(SCOPE, remoteMemoFixture("trashed", { title: "plan", isDeleted: true }));
+      await localDb.syncQueue.put({ id: "trashed", scope: SCOPE, kind: "memo.update", memoId: "trashed",
+        status: "conflict", lastErrorCode: "memo_deleted" });
+      expect((await repository.listMemos({ q: "plan" }, options)).memos.map(memo => memo.id)).toEqual(["server"]);
+      expect((await repository.listMemos({ q: "plan", trash: true }, options)).memos.map(memo => memo.id)).toEqual(["trashed"]);
+      await putLocalMemo(SCOPE, remoteMemoFixture("working", { title: "plan" }));
+      await localDb.syncQueue.put({ id: "working", scope: SCOPE, kind: "memo.update", memoId: "working",
+        status: "error", lastErrorCode: "not_found" });
+      expect((await repository.listMemos({ q: "plan" }, options)).memos.map(memo => memo.id)).toEqual(["working"]);
+      expect(listMemos).toHaveBeenCalledTimes(1);
+    } finally {
+      restoreApi();
+      restoreNetwork();
+    }
+  });
+
   test("replaces the loaded server prefix on a failed continuation and keeps later pages local", async () => {
     const restoreNetwork = installNetwork({ online: true });
     const listMemos = mock(async ({ cursor }) => {
@@ -1518,6 +1541,24 @@ describe("web repository note reads and writes", () => {
       restoreApi();
       restoreOnline?.();
       restoreOffline();
+    }
+  });
+
+  test("a stale temporary editor preserves its concurrency base once the remote revision advances", async () => {
+    const network = installNetwork({ online: true });
+    try {
+      const repository = createWebRepository(SCOPE);
+      const temporary = remoteMemoFixture("local_previous", { revision: 0, contentHash: "local-base" });
+      const canonical = remoteMemoFixture("canonical", { revision: 4, contentHash: "newer-base" });
+      await putLocalMemo(SCOPE, canonical);
+      await localDb.idMappings.put({ scope: SCOPE, temporaryId: temporary.id, remoteId: canonical.id, createdAt: temporary.createdAt });
+      await repository.updateMemo(temporary, { title: "Late edit", contentJson: temporary.contentJson, tags: [],
+        expectedRevision: 0, expectedContentHash: temporary.contentHash, editSessionId: "late" });
+      const item = await localDb.syncQueue.get(`memo.update:${canonical.id}`);
+      expect(item?.payload).toMatchObject({ memoId: canonical.id, expectedRevision: 0, expectedContentHash: "local-base" });
+      expect(await getLocalMemo(SCOPE, temporary.id)).toBeNull();
+    } finally {
+      network();
     }
   });
 

@@ -489,13 +489,11 @@ export const replaceLocalMemoId = async (scope: string, temporaryId: string, mem
             updatedAt: temporaryMemo.updatedAt,
           }
         : null;
-    const remappedMemo: MemoDetail = contentSource
-      ? {
-          ...memo,
-          ...contentSource,
-          excerpt: createExcerpt(contentSource.contentText),
-        }
-      : memo;
+    const remappedMemo: MemoDetail = {
+      ...memo,
+      ...(contentSource ? { ...contentSource, excerpt: createExcerpt(contentSource.contentText) } : {}),
+      ...(temporaryMemo?.isDeleted ? { isDeleted: true, deletedAt: temporaryMemo.deletedAt } : {}),
+    };
 
     await localDb.memos.put({ ...remappedMemo, scope });
     await localDb.memos.delete([scope, temporaryId]);
